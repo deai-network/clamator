@@ -11,7 +11,7 @@ export {
 export {
   RpcError, ClamatorProtocolError, ClamatorTransportError, exceptionToErrorData,
 } from './error.js';
-export type { Transport, Dispatcher, SendOptions } from './transport.js';
-export { RpcServerCore, type ServerStopOptions } from './server-core.js';
+export type { Transport, Dispatcher, SendOptions, RegisterServiceOptions } from './transport.js';
+export { RpcServerCore, type ServerStopOptions, type RegisterServiceCoreOptions } from './server-core.js';
 export { RpcClientCore, type ClamatorClient, type RpcClientCoreOptions } from './client-core.js';
 export { type Logger, consoleLogger } from './logger.js';
