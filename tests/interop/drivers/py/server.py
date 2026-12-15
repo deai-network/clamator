@@ -62,7 +62,9 @@ async def main() -> None:
                 nonlocal handled_count
                 handled_count += 1
                 return arith_mod.EchoTextResult(text=params.text)
-        server.register_service(arith_mod.arith_contract, Arith())
+        server.register_service(
+            arith_mod.arith_contract, Arith(), secret_methods=cfg.get("secretMethods", []),
+        )
     else:
         class Notif(notif_mod.NotificationsService):
             async def ping(self, params):

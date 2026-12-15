@@ -10,6 +10,7 @@ interface DriverInput {
   keyPrefix: string;
   instanceId?: string;
   consumerClaimIdleMs?: number;
+  secretMethods?: string[];
 }
 
 async function readStdin(): Promise<DriverInput> {
@@ -44,7 +45,7 @@ async function main() {
         return { q: a / b };
       },
       echoText: async ({ text }) => { handledCount++; return { text }; },
-    });
+    }, { secretMethods: (cfg.secretMethods ?? []) as ('echoText')[] });
   } else {
     let pingedAt: number | null = null;
     server.registerService(notificationsContract, {

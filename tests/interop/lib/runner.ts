@@ -36,6 +36,8 @@ interface CallExpect {
     code?: number;
     kind?: string;
     messageMatches?: string;
+    /** Strings that must not appear anywhere in the error's `data`. */
+    dataExcludes?: string[];
   };
   distributionRoughlyEven?: boolean;
 }
@@ -53,8 +55,14 @@ interface Scenario {
   client?: ScenarioClient;
   consumerClaimIdleMs?: number;
   crashServerAfterMs?: number;
+  /** Wire names of methods the server registers as secret. */
+  secretMethods?: string[];
   calls: ScenarioCall[];
-  expect?: { manifestEqualsAcrossSides?: boolean };
+  expect?: {
+    manifestEqualsAcrossSides?: boolean;
+    /** After the calls, the service's command stream must hold none of these strings. */
+    streamExcludes?: string[];
+  };
 }
 
 interface DriverResult {
@@ -368,6 +376,11 @@ function checkExpectations(
             return `call[${idx - 1}] ${call.method}: message "${r.message}" does not match /${exp.error.messageMatches}/i`;
           }
         }
+        for (const bad of exp.error.dataExcludes ?? []) {
+          if (JSON.stringify(r.data ?? null).includes(bad)) {
+            return `call[${idx - 1}] ${call.method}: error data echoes "${bad}"`;
+          }
+        }
         if (exp.error.kind && r.kind !== exp.error.kind) {
           return `call[${idx - 1}] ${call.method}: error kind mismatch: got ${r.kind}, want ${exp.error.kind}`;
         }
@@ -401,6 +414,22 @@ async function cleanupRedisKeys(keyPrefix: string): Promise<void> {
   try {
     const keys = await r.keys(`${keyPrefix}:*`);
     if (keys.length > 0) await r.del(...keys);
+  } finally {
+    await r.quit().catch(() => undefined);
+  }
+}
+
+async function checkStreamExcludes(
+  keyPrefix: string, service: string, excluded: string[],
+): Promise<string | null> {
+  const { default: IORedis } = await import('ioredis');
+  const r = new IORedis(REDIS_URL, { lazyConnect: false });
+  try {
+    const dump = JSON.stringify(await r.xrange(`${keyPrefix}:cmds:${service}`, '-', '+'));
+    for (const bad of excluded) {
+      if (dump.includes(bad)) return `command stream ${keyPrefix}:cmds:${service} still holds "${bad}"`;
+    }
+    return null;
   } finally {
     await r.quit().catch(() => undefined);
   }
@@ -450,6 +479,7 @@ async function runDirectionalScenario(
       keyPrefix: tag,
       consumerClaimIdleMs: s.consumerClaimIdleMs ?? 60_000,
       generatedDir: path.join(ROOT, 'tests/interop/generated/py'),
+      ...(s.secretMethods ? { secretMethods: s.secretMethods } : {}),
     };
 
     // Spawn server A
@@ -520,7 +550,10 @@ async function runDirectionalScenario(
       console.log(`  [worker-pool] srv-A: ${serverACalls}, srv-B: ${serverBCalls}`);
     }
 
-    const failure = checkExpectations(s, clientOutput.results, serverACalls, serverBCalls);
+    let failure = checkExpectations(s, clientOutput.results, serverACalls, serverBCalls);
+    if (failure === null && s.expect?.streamExcludes) {
+      failure = await checkStreamExcludes(tag, s.contract ?? 'arith', s.expect.streamExcludes);
+    }
     const result: RunResult = { name: s.name, direction: dirLabel, passed: failure === null };
     if (failure !== null) result.reason = failure;
     return result;
