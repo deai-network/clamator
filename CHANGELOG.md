@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file. Format foll
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-15
+
 ### Added
 
 - Secret methods. `RpcServerCore.registerService(contract, handlers, { secretMethods })` (TS) and `register_service(contract, instance, secret_methods=[...])` (Py) mark methods whose params carry secrets. `ServerRedisTransport` then `XACK`s and `XDEL`s each such command entry once handled (success, handler error, validation error, notification, reclaim path; unclassifiable entries on such a service too), and the core keeps params out of error replies and log records for them (`-32602` data has issue code + path only, no `input`/`received`/`msg`; `-32603` data has the error name only). New optional `Transport.registerService(name, dispatch, opts?)` / `register_service(..., secret_methods=)` argument, passed only when non-empty.
