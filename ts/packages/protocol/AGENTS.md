@@ -39,6 +39,7 @@ Adding/changing a reserved code: update both languages + interop scenario in the
 - ESM-only. No CJS dual-export.
 - All async APIs are `Promise<T>`.
 - `RpcServerCore.registerService` is dedup'd per service name.
+- `registerService(contract, handlers, { secretMethods })` marks methods whose params are secret. The core redacts them (error `data` carries zod issue `code` + `path` only; log records carry no error object; handler exceptions are reduced to the error name) and passes the set to `Transport.registerService(name, dispatch, { secretMethods })` — only when non-empty, so older transports keep working; a transport that ignores it must reject it. Unknown method names throw. A transport that persists commands must delete a secret entry once handled.
 - `start()` / `stop()` are idempotent; calling `start()` after `stop()` throws.
 
 ## Logging

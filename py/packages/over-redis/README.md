@@ -122,8 +122,17 @@ async def run_arith_server(*, redis: Redis, key_prefix: str) -> None:
 
 ## Key surface
 
-- `RedisRpcServer(*, key_prefix, redis=None, redis_url=None, instance_id=None, consumer_claim_idle_ms=60_000, reply_stream_maxlen=1024, shutdown_grace_ms=5_000)` — `register_service(contract, handler_obj)`, `start()`, `stop(*, grace_ms=5_000)`.
-- `RedisRpcClient(*, key_prefix, redis=None, redis_url=None, default_timeout_ms=30_000, instance_id=None)` — `start()`, `stop()`. The instance is a `ClamatorClient`, so it can be wrapped by a generated `*Client` proxy.
+- `RedisRpcServer(*, key_prefix, redis=None, redis_url=None, instance_id=None, consumer_claim_idle_ms=60_000, reply_stream_maxlen=1024, shutdown_grace_ms=5_000)` — `register_service(contract, handler_obj, *, secret_methods=())`, `start()`, `stop(*, grace_ms=5_000)`.
+- `RedisRpcClient(*, key_prefix, redis=None, redis_url=None, default_timeout_ms=30_000, instance_id=None, command_stream_maxlen=None)` — `start()`, `stop()`. The instance is a `ClamatorClient`, so it can be wrapped by a generated `*Client` proxy.
+
+## Secrets in commands
+
+Commands are `XADD`ed to `<key_prefix>:cmds:<service>` and only `XACK`ed, never deleted, so a pasted key or token in a command's params would stay in Redis. Two knobs address that:
+
+- **`register_service(contract, handler_obj, secret_methods=["add_api_key"])`** (server) lists wire method names whose params are secret. After such an entry is handled — whether the handler succeeded, raised, or the params failed validation, and for notifications too — the server `XACK`s and `XDEL`s it in one transaction, before it sends the reply. For these methods the `-32602` error `data.errors` carries only each issue's `loc` and `type` (no `input`, `ctx` or `msg`), the `-32603` data carries only the exception's class name, and log records carry no traceback of a handler exception. An unknown method name raises `ValueError` at registration. The wire format is unchanged, so clients need nothing. If the reply `XADD` fails after the delete, the call is not redelivered.
+- **`command_stream_maxlen`** (client) adds `maxlen=N, approximate=True` to every command `XADD`. Off by default. It is a backstop for entries nothing deleted: it trims by length, handled or not, so set it far above the number of commands that can be waiting.
+
+The reply carries the handler's result, so a secret method should not return the secret.
 
 ## Client lifetime and fan-out
 

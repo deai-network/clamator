@@ -20,6 +20,10 @@ Future work and decisions outside the v0.1 scope. Consult before starting any ne
 - Doc generation from contracts.
 - Multi-region / federated redis.
 
+## Secret commands (2026-12-15)
+
+Implemented on `optiochief/secret-commands`, awaiting merge and release: per-method secret option (server), XDEL after handling, redacted errors/logs, optional client `commandStreamMaxLen`. See `docs/2026-12-15-secret-commands-design.md`. Open: release, then mark the consumer's secret methods. Not planned: encrypting params on the wire (the "Encryption abstraction" item above).
+
 ## Post-v0.1 review followups
 
 All seven 2026-05-08 code-quality nits were resolved before tagging v0.1.0; see commits `83877a3`, `739b986`, `0482970`, `93cc379`, `240afe9`, `111bcb2`, `827c738`.

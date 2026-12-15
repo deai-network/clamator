@@ -46,7 +46,7 @@ const arith = defineContract('arith', {
 - `defineContract`, `defineMethod`, `defineNotification` — declare a service's methods and notifications with Zod schemas for params and results.
 - `RpcError` — the error type you throw from a handler to surface a structured JSON-RPC error to the caller.
 - `ClamatorProtocolError`, `ClamatorTransportError` — distinguishable error classes for protocol-level vs. transport-level failures.
-- `Transport`, `Dispatcher` — interfaces a custom transport adapter implements.
+- `Transport`, `Dispatcher`, `RegisterServiceOptions` — interfaces a custom transport adapter implements. `Transport.registerService(name, dispatch, opts?)` receives `opts.secretMethods` only when the server has secret methods; a transport that stores commands must delete those entries once handled, or reject the option.
 - `RpcServerCore`, `RpcClientCore` — base classes the transport packages' `*RpcServer` / `*RpcClient` extend. Useful for building custom transport adapters or for type annotations across transport boundaries.
 
 ## Base-class interface guarantees
@@ -57,7 +57,7 @@ Both transport packages' `*RpcServer` classes (`MemoryRpcServer`, `RedisRpcServe
 
 **Server interface (`RpcServerCore`).**
 
-- `registerService<M>(contract: Contract<string, M>, handlers: HandlersFor<M>): void` — register a service. Calling it twice with the same `contract.service` throws `Error('service "<name>" already registered on this server')`. Must be called *before* `start()`; new services registered after `start()` are silently ignored (the consumer-group / read loop is created only inside `start()`). Re-registering an already-registered service after `start()` throws the same `Error` as before-start.
+- `registerService<M>(contract: Contract<string, M>, handlers: HandlersFor<M>, opts?: { secretMethods?: (keyof M & string)[] }): void` — register a service. `secretMethods` marks methods whose params are secret: errors and logs for them never echo the params, and a persistent transport (over-redis) deletes their command entries once handled. Calling it twice with the same `contract.service` throws `Error('service "<name>" already registered on this server')`. Must be called *before* `start()`; new services registered after `start()` are silently ignored (the consumer-group / read loop is created only inside `start()`). Re-registering an already-registered service after `start()` throws the same `Error` as before-start.
 - `async start(): Promise<void>` — idempotent. Calling `start()` after `stop()` throws `Error('server has been stopped')`.
 - `async stop(opts?: ServerStopOptions): Promise<void>` — idempotent. `opts.graceMs` (default `5000`) bounds the drain of in-flight handlers before disconnecting from the transport.
 

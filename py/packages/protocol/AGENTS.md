@@ -29,6 +29,7 @@ Same as `@clamator/protocol`. Adding/changing a reserved code: update both langu
 - Async-only.
 - Pydantic v2 with `model_config = {populate_by_name: True}` on every generated model (codegen sets this; protocol package does not enforce on bare BaseModel).
 - `RpcServerCore.register_service` is dedup'd per service name.
+- `register_service(contract, instance, secret_methods=[...])` marks methods whose params are secret. The core redacts them (error `data.errors` carries `loc` + `type` only, no `input`/`ctx`/`msg`; log records carry no traceback of a handler exception, only its type name) and passes the set to `Transport.register_service(name, dispatch, secret_methods=frozenset)` — only when non-empty, so older transports keep working (one that does not accept the keyword fails `start()` with `TypeError`). Unknown method names raise `ValueError`. A transport that persists commands must delete a secret entry once handled.
 - `start()` / `stop()` are idempotent; calling `start()` after `stop()` raises.
 
 ## Logging

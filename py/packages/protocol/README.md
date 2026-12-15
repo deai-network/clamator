@@ -51,7 +51,7 @@ Both transport packages' `*RpcServer` classes (`MemoryRpcServer`, `RedisRpcServe
 
 **Server interface (`RpcServerCore`).**
 
-- `register_service(contract: Contract, instance: Any) -> None` — register a service. Calling it twice with the same `contract.service` raises `ValueError`. Must be called *before* `start()`; new services registered after `start()` are silently ignored (the consumer-group / read loop is created only inside `start()`). Re-registering an already-registered service after `start()` raises the same `ValueError` as before-start.
+- `register_service(contract: Contract, instance: Any, *, secret_methods: Iterable[str] = ()) -> None` — register a service. `secret_methods` marks methods whose params are secret: errors and logs for them never echo the params, and a persistent transport (over-redis) deletes their command entries once handled. Calling it twice with the same `contract.service` raises `ValueError`. Must be called *before* `start()`; new services registered after `start()` are silently ignored (the consumer-group / read loop is created only inside `start()`). Re-registering an already-registered service after `start()` raises the same `ValueError` as before-start.
 - `async start() -> None` — idempotent. Calling `start()` after `stop()` raises `RuntimeError("server has been stopped")`.
 - `async stop(*, grace_ms: int = 5000) -> None` — idempotent. Drains in-flight handlers up to `grace_ms` before disconnecting from the transport.
 

@@ -19,9 +19,14 @@ Sibling package: `clamator-over-redis` (Py). Changes here usually require siblin
 | `instanceId` | UUID | identifies this client/server instance |
 | `replyStreamMaxLen` | 1024 | XADD MAXLEN bound for reply streams (server) |
 | `consumerClaimIdleMs` | 60_000 | XCLAIM idle threshold (server) |
+| `commandStreamMaxLen` | off | `XADD MAXLEN ~ N` on command streams (client). Backstop only; trims handled and unhandled entries alike |
 | `defaultTimeoutMs` | 30_000 | per-call timeout (client) |
 | `shutdownGraceMs` | 5_000 | drain window on `stop()` |
 | `logger` | `consoleLogger` | `Logger` instance for server-side fault paths |
+
+## Secret methods
+
+`registerService(contract, handlers, { secretMethods: [...] })` (server) names methods whose params carry secrets. The server transport then `XACK`s **and `XDEL`s** each such entry (one `MULTI`), before it sends the reply; this holds for success, handler errors and validation errors, for notifications, and for the reclaim path. Entries that cannot be classified (no `envelope` field, not JSON, not an envelope) are deleted too on a service that has secret methods. The wire envelope is unchanged. Without the option nothing changes. See `docs/2026-12-15-secret-commands-design.md`.
 
 ## Stream / key naming (must not change without bumping version)
 

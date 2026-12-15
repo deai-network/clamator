@@ -128,8 +128,17 @@ export async function runArithServer(opts: { redis: IORedis; keyPrefix: string }
 
 ## Key surface
 
-- `RedisRpcServer({ keyPrefix, redis?, redisUrl?, instanceId?, consumerClaimIdleMs?, replyStreamMaxLen?, shutdownGraceMs? })` — `registerService(contract, handlers)`, `start()`, `stop({ graceMs? })`. Defaults: `consumerClaimIdleMs: 60_000`, `replyStreamMaxLen: 1024`, `shutdownGraceMs: 5_000`, `stop.graceMs: 5_000`.
-- `RedisRpcClient({ keyPrefix, redis?, redisUrl?, defaultTimeoutMs?, instanceId? })` — `start()`, `stop()`. Default `defaultTimeoutMs: 30_000`. The instance is also a `ClamatorClient`, so it can be wrapped by a generated `*Client` proxy.
+- `RedisRpcServer({ keyPrefix, redis?, redisUrl?, instanceId?, consumerClaimIdleMs?, replyStreamMaxLen?, shutdownGraceMs? })` — `registerService(contract, handlers, { secretMethods? })`, `start()`, `stop({ graceMs? })`. Defaults: `consumerClaimIdleMs: 60_000`, `replyStreamMaxLen: 1024`, `shutdownGraceMs: 5_000`, `stop.graceMs: 5_000`.
+- `RedisRpcClient({ keyPrefix, redis?, redisUrl?, defaultTimeoutMs?, instanceId?, commandStreamMaxLen? })` — `start()`, `stop()`. Default `defaultTimeoutMs: 30_000`; `commandStreamMaxLen` is off by default. The instance is also a `ClamatorClient`, so it can be wrapped by a generated `*Client` proxy.
+
+## Secrets in commands
+
+Commands are `XADD`ed to `<keyPrefix>:cmds:<service>` and only `XACK`ed, never deleted, so a pasted key or token in a command's params would stay in Redis. Two knobs address that:
+
+- **`registerService(contract, handlers, { secretMethods: ['addApiKey'] })`** (server) lists wire method names whose params are secret. After such an entry is handled — whether the handler succeeded, threw, or the params failed validation, and for notifications too — the server `XACK`s and `XDEL`s it in one `MULTI`, before it sends the reply. For these methods the `-32602` error `data` carries only each zod issue's `code` and `path` (no received value, no message), the `-32603` data carries only the error name, and log records carry no error object. An unknown method name throws at registration. The wire format is unchanged, so clients need nothing. If the reply `XADD` fails after the delete, the call is not redelivered.
+- **`commandStreamMaxLen`** (client) adds `MAXLEN ~ N` to every command `XADD`. Off by default. It is a backstop for entries nothing deleted: it trims by length, handled or not, so set it far above the number of commands that can be waiting.
+
+The reply carries the handler's result, so a secret method should not return the secret.
 
 ## Client lifetime and fan-out
 

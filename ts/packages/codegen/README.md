@@ -37,7 +37,7 @@ The interop test runner invokes the CLI like this:
   ];
 ```
 
-(Verbatim from `tests/interop/lib/runner.ts:291-298`. `codegenCli` is the path to `dist/cli.js` of this package.)
+(Verbatim from `tests/interop/lib/runner.ts:299-306`. `codegenCli` is the path to `dist/cli.js` of this package.)
 
 Pass `--out-py` only when you want Python output. The Python emitter requires the [`datamodel-code-generator`](https://pypi.org/project/datamodel-code-generator/) Python tool on `PATH`.
 
@@ -237,7 +237,7 @@ The variant classes are `<Method>Result1`, `<Method>Result2`, ... in source orde
    ```
 4. Any mismatch means the contract source diverged from the committed generated artifacts. Fail the CI step.
 
-The interop suite uses this exact pattern (regenerate twice into separate tmp directories and compare manifests byte-for-byte) to verify codegen determinism — see `tests/interop/lib/runner.ts:415-425`.
+The interop suite uses this exact pattern (regenerate twice into separate tmp directories and compare manifests byte-for-byte) to verify codegen determinism — see `tests/interop/lib/runner.ts:444-454`.
 
 This drift detection is for **your** contract source vs. **your** committed generated wrappers. clamator framework version drift across the seven published packages is impossible by construction: every package is released in lockstep at the same `X.Y.Z`, and the release-verification workflow runs the cross-language interop suite on every tag (see [`@clamator/protocol`](https://www.npmjs.com/package/@clamator/protocol) for the version-compatibility statement). Pin all clamator packages to one `X.Y.Z` on both sides and framework drift cannot occur.
 
