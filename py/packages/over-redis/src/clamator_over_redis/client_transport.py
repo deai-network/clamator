@@ -27,6 +27,7 @@ class ClientRedisTransport:
         key_prefix: str,
         instance_id: str | None = None,
         default_timeout_ms: int = 30_000,
+        command_stream_maxlen: int | None = None,
     ) -> None:
         if redis is not None and redis_url is not None:
             raise ClamatorTransportError("provide either `redis` or `redis_url`, not both")
@@ -40,12 +41,20 @@ class ClientRedisTransport:
         self._key_prefix = key_prefix
         self.instance_id = instance_id or str(uuid.uuid4())
         self._reply_stream = reply_stream(key_prefix, self.instance_id)
+        if command_stream_maxlen is not None and command_stream_maxlen < 1:
+            raise ClamatorTransportError("command_stream_maxlen must be a positive integer")
+        self._command_stream_maxlen = command_stream_maxlen
         self._default_timeout = default_timeout_ms / 1000
         self._state = "idle"
         self._pending: dict[str, asyncio.Future[dict[str, Any]]] = {}
         self._reply_loop_task: asyncio.Task[Any] | None = None
 
-    async def register_service(self, name: str, dispatch: Dispatcher) -> None:
+    def _maxlen_kwargs(self) -> dict[str, Any]:
+        if self._command_stream_maxlen is None:
+            return {}
+        return {"maxlen": self._command_stream_maxlen, "approximate": True}
+
+    async def register_service(self, name: str, dispatch: Dispatcher, **_: Any) -> None:
         raise NotImplementedError("client transport cannot host services")
 
     async def send(self, env: dict[str, Any], *, timeout: float) -> dict[str, Any]:
@@ -61,6 +70,7 @@ class ClientRedisTransport:
             await self._redis.xadd(
                 command_stream(self._key_prefix, parsed.service),
                 {"type": "rpc", "envelope": json.dumps(env), "reply-to": self._reply_stream},
+                **self._maxlen_kwargs(),
             )
         except Exception as e:
             self._pending.pop(str(parsed.id), None)
@@ -80,6 +90,7 @@ class ClientRedisTransport:
         await self._redis.xadd(
             command_stream(self._key_prefix, parsed.service),
             {"type": "rpc", "envelope": json.dumps(env)},
+            **self._maxlen_kwargs(),
         )
 
     async def start(self) -> None:

@@ -43,11 +43,18 @@ class ServerRedisTransport:
         self._reply_stream_maxlen = reply_stream_maxlen
         self._shutdown_grace_ms = shutdown_grace_ms
         self._dispatchers: dict[str, Dispatcher] = {}
+        self._secret_methods: dict[str, frozenset[str]] = {}
         self._state = "idle"
         self._tasks: list[asyncio.Task[Any]] = []
 
-    async def register_service(self, name: str, dispatch: Dispatcher) -> None:
+    async def register_service(
+        self, name: str, dispatch: Dispatcher, *, secret_methods: frozenset[str] = frozenset(),
+    ) -> None:
         self._dispatchers[name] = dispatch
+        if secret_methods:
+            self._secret_methods[name] = frozenset(secret_methods)
+        else:
+            self._secret_methods.pop(name, None)
 
     async def send(self, env: dict[str, Any], *, timeout: float) -> dict[str, Any]:
         raise NotImplementedError("server transport cannot send requests")
@@ -140,12 +147,26 @@ class ServerRedisTransport:
                     extra={"clamator": {"service": service}},
                 )
 
+    async def _finish_entry(self, stream: str, group: str, entry_id: Any, secret: bool) -> None:
+        """XACK the entry; for a secret one also XDEL it (atomically) so the params do not stay."""
+        if secret:
+            async with self._redis.pipeline(transaction=True) as pipe:
+                pipe.xack(stream, group, entry_id)
+                pipe.xdel(stream, entry_id)
+                await pipe.execute()
+        else:
+            await self._redis.xack(stream, group, entry_id)
+
     async def _handle_entry(
         self, service: str, stream: str, group: str, entry_id: Any, fields: dict[Any, Any],
     ) -> None:
+        secrets = self._secret_methods.get(service)
+        # An entry that cannot be classified (no envelope, not JSON, not an envelope) is dropped;
+        # on a service with secret methods it is deleted too, since it may hold one.
+        unclassified = secrets is not None
         env_b = fields.get(b"envelope") or fields.get("envelope")
         if env_b is None:
-            await self._redis.xack(stream, group, entry_id)
+            await self._finish_entry(stream, group, entry_id, unclassified)
             return
         if isinstance(env_b, bytes):
             env_b = env_b.decode()
@@ -159,19 +180,26 @@ class ServerRedisTransport:
             logger.warning(
                 "redis poison envelope: service=%s entry=%s",
                 service, entry_id,
-                exc_info=True,
+                # Without the traceback on a secret service: a parse error can quote the payload.
+                exc_info=not unclassified,
                 extra={"clamator": {"service": service, "entry_id": str(entry_id)}},
             )
-            await self._redis.xack(stream, group, entry_id)
+            await self._finish_entry(stream, group, entry_id, unclassified)
             return
+        secret = secrets is not None and getattr(parsed, "method", None) in secrets
         dispatcher = self._dispatchers.get(service)
         if dispatcher is None:
-            await self._redis.xack(stream, group, entry_id)
+            await self._finish_entry(stream, group, entry_id, secret)
             return
         reply = await dispatcher(parsed)
+        # A secret entry is deleted before the reply goes out: the value leaves Redis as soon
+        # as it is handled. (If the reply XADD then fails, the call is not redelivered.)
+        if secret:
+            await self._finish_entry(stream, group, entry_id, True)
         if reply_to and reply is not None:
             await self._redis.xadd(
                 reply_to, {"type": "rpc", "envelope": json.dumps(reply)},
                 maxlen=self._reply_stream_maxlen, approximate=True,
             )
-        await self._redis.xack(stream, group, entry_id)
+        if not secret:
+            await self._finish_entry(stream, group, entry_id, False)
