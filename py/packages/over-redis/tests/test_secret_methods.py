@@ -135,3 +135,90 @@ async def test_command_stream_maxlen_trims_and_is_off_by_default(redis_url, key_
     assert await probe.xlen(stream) == 400
     await plain.stop()
     await probe.aclose()
+
+
+async def _until(fn, seconds=3.0):
+    loop = asyncio.get_running_loop()
+    end = loop.time() + seconds
+    while loop.time() < end:
+        if await fn():
+            return True
+        await asyncio.sleep(0.05)
+    return await fn()
+
+
+def _raw(method, params):
+    return json.dumps({"jsonrpc": "2.0", "method": method, "params": params, "id": "raw-1"})
+
+
+async def test_unknown_method_entry_deleted(redis_url, key_prefix, cleanup):
+    server, client, probe, stream, conns = await _setup(redis_url, key_prefix)
+    await probe.xadd(stream, {"type": "rpc", "envelope": _raw("vault.nope", {"key": SECRET}),
+                              "reply-to": f"{key_prefix}:rp"})
+
+    async def empty():
+        return await probe.xlen(stream) == 0
+    assert await _until(empty)
+    await _close(server, client, probe, conns)
+
+
+async def test_unknown_method_kept_without_secret_methods(redis_url, key_prefix, cleanup):
+    server, client, probe, stream, conns = await _setup(redis_url, key_prefix, secret=False)
+    await probe.xadd(stream, {"type": "rpc", "envelope": _raw("vault.nope", {"key": SECRET}),
+                              "reply-to": f"{key_prefix}:rp"})
+    await asyncio.sleep(0.5)
+    assert await probe.xlen(stream) == 1
+    await _close(server, client, probe, conns)
+
+
+async def test_poison_and_envelope_less_entries_deleted(redis_url, key_prefix, cleanup):
+    server, client, probe, stream, conns = await _setup(redis_url, key_prefix)
+    await probe.xadd(stream, {"type": "rpc", "envelope": f"{{not json {SECRET}"})
+    await probe.xadd(stream, {"type": "rpc", "envelope": json.dumps({"key": SECRET})})
+    await probe.xadd(stream, {"type": "rpc", "other": SECRET})
+
+    async def empty():
+        return await probe.xlen(stream) == 0
+    assert await _until(empty)
+    await _close(server, client, probe, conns)
+
+
+async def test_entry_deleted_when_reply_xadd_fails(redis_url, key_prefix, cleanup):
+    server, client, probe, stream, conns = await _setup(redis_url, key_prefix)
+    await probe.set(f"{key_prefix}:notastream", "x")
+    await probe.xadd(stream, {"type": "rpc", "envelope": _raw("vault.store", {"key": SECRET}),
+                              "reply-to": f"{key_prefix}:notastream"})
+
+    async def empty():
+        return await probe.xlen(stream) == 0
+    assert await _until(empty)
+    await _close(server, client, probe, conns)
+
+
+async def test_reclaimed_secret_entry_deleted(redis_url, key_prefix, cleanup):
+    class Hang(Svc):
+        async def store(self, p):
+            await asyncio.Event().wait()
+
+    rs1, rs2, rc, probe = (Redis.from_url(redis_url) for _ in range(4))
+    s1 = RedisRpcServer(redis=rs1, key_prefix=key_prefix, instance_id="srv-die",
+                        consumer_claim_idle_ms=200, shutdown_grace_ms=0)
+    s1.register_service(vault, Hang(), secret_methods=["store"])
+    await s1.start()
+    client = RedisRpcClient(redis=rc, key_prefix=key_prefix, default_timeout_ms=5000)
+    await client.start()
+    call = asyncio.create_task(client.call("vault", "store", {"key": SECRET}))
+    await asyncio.sleep(0.2)
+    stream = f"{key_prefix}:cmds:vault"
+    assert await probe.xlen(stream) == 1
+    await s1.stop(grace_ms=0)
+    s2 = RedisRpcServer(redis=rs2, key_prefix=key_prefix, instance_id="srv-recover",
+                        consumer_claim_idle_ms=200)
+    s2.register_service(vault, Svc(), secret_methods=["store"])
+    await s2.start()
+    assert await call == {"ok": True}
+    assert await probe.xlen(stream) == 0
+    await client.stop()
+    await s2.stop()
+    for c in (rs1, rs2, rc, probe):
+        await c.aclose()

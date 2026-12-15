@@ -169,6 +169,7 @@ class RpcServerCore:
             if entry.secret_methods:
                 await self._transport.register_service(
                     name, self._dispatcher(name), secret_methods=entry.secret_methods,
+                    known_methods=frozenset(entry.contract.methods),
                 )
             else:
                 await self._transport.register_service(name, self._dispatcher(name))

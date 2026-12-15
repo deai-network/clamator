@@ -80,3 +80,15 @@ async def test_notification_fires():
     assert svc.pinged is True
     await client.stop()
     await server.stop()
+
+
+async def test_secret_methods_accepted_and_served():
+    bus = MemoryBus()
+    server = MemoryRpcServer(bus=bus)
+    server.register_service(arith, Svc(), secret_methods=["add"])
+    await server.start()
+    client = MemoryRpcClient(bus=bus)
+    await client.start()
+    assert await client.call("arith", "add", {"a": 1, "b": 2}) == {"sum": 3}
+    await client.stop()
+    await server.stop()

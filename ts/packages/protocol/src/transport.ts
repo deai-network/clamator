@@ -10,6 +10,11 @@ export interface RegisterServiceOptions {
    * transport must not leave such an entry behind once it is handled.
    */
   secretMethods?: ReadonlySet<string>;
+  /**
+   * Every method of the contract, passed together with `secretMethods`. A command for any
+   * other method on that service may hold a secret too, so a persistent transport deletes it.
+   */
+  knownMethods?: ReadonlySet<string>;
 }
 
 export interface SendOptions {

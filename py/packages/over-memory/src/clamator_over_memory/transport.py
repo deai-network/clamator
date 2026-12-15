@@ -26,7 +26,10 @@ class MemoryTransport:
         self._pending: dict[str, asyncio.Future[dict[str, Any]]] = {}
         self._my_services: set[str] = set()
 
-    async def register_service(self, name: str, dispatch: Dispatcher) -> None:
+    async def register_service(
+        self, name: str, dispatch: Dispatcher, **_secret_options: Any,
+    ) -> None:
+        # Nothing is persisted here, so `secret_methods` / `known_methods` need no action.
         self._bus.register(name, dispatch)
         self._my_services.add(name)
 

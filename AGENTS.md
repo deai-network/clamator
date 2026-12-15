@@ -62,6 +62,10 @@ All TypeScript work goes through `pnpm` from `ts/`. Do not invoke `npx` against 
 
 All Python work goes through `uv run` from `py/`. Do not invoke `python` against the host interpreter directly.
 
+### Interop runner toolchain notes
+
+`make interop` does not run under pnpm 12 (its `run.sh` calls `pnpm install`, which fails on `packageManager` 9.12.0 and on store locks). Run the runner directly from `ts/`: `INTEROP_USE_EXTERNAL_REDIS=1 REDIS_URL=redis://127.0.0.1:<port> node --import tsx ../tests/interop/lib/runner.ts` (after `make build`). Keep `TMPDIR` short and relative to a writable path (e.g. `/tmp/<short>`): tsx opens a unix socket under it and a path over about 100 characters fails with `EINVAL`. `datamodel-codegen` must be on `PATH`, and `uv` must be old enough (0.5.x) to sync the workspace. See F589.
+
 ### Redis (interop tests)
 
 `redis-cli` runs **inside the docker container** started by `tests/interop/docker-compose.yml`:

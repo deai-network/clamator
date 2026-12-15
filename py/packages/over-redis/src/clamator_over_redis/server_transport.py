@@ -44,17 +44,21 @@ class ServerRedisTransport:
         self._shutdown_grace_ms = shutdown_grace_ms
         self._dispatchers: dict[str, Dispatcher] = {}
         self._secret_methods: dict[str, frozenset[str]] = {}
+        self._known_methods: dict[str, frozenset[str]] = {}
         self._state = "idle"
         self._tasks: list[asyncio.Task[Any]] = []
 
     async def register_service(
         self, name: str, dispatch: Dispatcher, *, secret_methods: frozenset[str] = frozenset(),
+        known_methods: frozenset[str] = frozenset(),
     ) -> None:
         self._dispatchers[name] = dispatch
         if secret_methods:
             self._secret_methods[name] = frozenset(secret_methods)
+            self._known_methods[name] = frozenset(known_methods) | frozenset(secret_methods)
         else:
             self._secret_methods.pop(name, None)
+            self._known_methods.pop(name, None)
 
     async def send(self, env: dict[str, Any], *, timeout: float) -> dict[str, Any]:
         raise NotImplementedError("server transport cannot send requests")
@@ -186,7 +190,12 @@ class ServerRedisTransport:
             )
             await self._finish_entry(stream, group, entry_id, unclassified)
             return
-        secret = secrets is not None and getattr(parsed, "method", None) in secrets
+        # On a service with secret methods, a method that is not in the contract is deleted too.
+        known = self._known_methods.get(service, frozenset())
+        method = getattr(parsed, "method", None)
+        secret = secrets is not None and method is not None and (
+            method in secrets or method not in known
+        )
         dispatcher = self._dispatchers.get(service)
         if dispatcher is None:
             await self._finish_entry(stream, group, entry_id, secret)

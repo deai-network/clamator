@@ -21,17 +21,19 @@ function recordingLogger() {
 function fakeTransport() {
   const dispatchers = new Map<string, Dispatcher>();
   const secrets = new Map<string, ReadonlySet<string> | undefined>();
+  const known = new Map<string, ReadonlySet<string> | undefined>();
   const transport: Transport = {
     async registerService(name, dispatch, opts) {
       dispatchers.set(name, dispatch);
       secrets.set(name, opts?.secretMethods);
+      known.set(name, opts?.knownMethods);
     },
     async send() { throw new Error('unused'); },
     async notify() {},
     async start() {},
     async stop() {},
   };
-  return { transport, dispatchers, secrets };
+  return { transport, dispatchers, secrets, known };
 }
 
 const keys = defineContract('keys', {
@@ -58,6 +60,7 @@ describe('secret methods', () => {
       { secretMethods: ['add', 'fire'] });
     await s1.start();
     expect([...a.secrets.get('keys')!].sort()).toEqual(['add', 'fire']);
+    expect([...a.known.get('keys')!].sort()).toEqual(['add', 'fire', 'list']);
 
     const b = fakeTransport();
     const s2 = new RpcServerCore(b.transport);

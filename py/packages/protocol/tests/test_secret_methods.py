@@ -82,7 +82,10 @@ async def test_secret_set_passed_to_transport_only_when_used():
     s = RpcServerCore(t)
     s.register_service(keys, Svc(), secret_methods=["add", "fire"])
     await s.start()
-    assert t.calls == [{"secret_methods": frozenset({"add", "fire"})}]
+    assert t.calls == [{
+        "secret_methods": frozenset({"add", "fire"}),
+        "known_methods": frozenset({"add", "list", "fire"}),
+    }]
 
     t2 = FakeTransport()
     s2 = RpcServerCore(t2)

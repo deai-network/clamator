@@ -23,6 +23,7 @@ export class ServerRedisTransport implements Transport {
   readonly instanceId: string;
   private dispatchers = new Map<string, Dispatcher>();
   private secretMethods = new Map<string, ReadonlySet<string>>();
+  private knownMethods = new Map<string, ReadonlySet<string>>();
   private state: 'idle' | 'started' | 'stopped' = 'idle';
   private loops: Promise<void>[] = [];
   private abort = false;
@@ -61,8 +62,13 @@ export class ServerRedisTransport implements Transport {
 
   async registerService(name: string, dispatch: Dispatcher, opts: RegisterServiceOptions = {}): Promise<void> {
     this.dispatchers.set(name, dispatch);
-    if (opts.secretMethods && opts.secretMethods.size > 0) this.secretMethods.set(name, opts.secretMethods);
-    else this.secretMethods.delete(name);
+    if (opts.secretMethods && opts.secretMethods.size > 0) {
+      this.secretMethods.set(name, opts.secretMethods);
+      this.knownMethods.set(name, new Set([...(opts.knownMethods ?? []), ...opts.secretMethods]));
+    } else {
+      this.secretMethods.delete(name);
+      this.knownMethods.delete(name);
+    }
   }
 
   async send(): Promise<Record<string, unknown>> {
@@ -232,7 +238,10 @@ export class ServerRedisTransport implements Transport {
     }
 
     const dispatcher = this.dispatchers.get(service);
-    const secret = secrets !== undefined && 'method' in parsed && secrets.has(parsed.method);
+    // On a service with secret methods, a method that is not in the contract is deleted too.
+    const known = this.knownMethods.get(service);
+    const secret = secrets !== undefined && 'method' in parsed
+      && (secrets.has(parsed.method) || !(known?.has(parsed.method) ?? false));
     if (!dispatcher) { await this.finishEntry(stream, group, entryId, secret); return; }
 
     const reply = await dispatcher(parsed);

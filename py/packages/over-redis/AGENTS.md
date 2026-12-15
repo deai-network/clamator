@@ -24,7 +24,7 @@ Changes here usually require sibling change in same commit.
 
 ## Secret methods
 
-`register_service(contract, instance, secret_methods=[...])` (server) names methods whose params carry secrets. The server transport then `XACK`s **and `XDEL`s** each such entry (one `MULTI`), before it sends the reply; this holds for success, handler errors and validation errors, for notifications, and for the reclaim path. Entries that cannot be classified (no `envelope` field, not JSON, not an envelope) are deleted too on a service that has secret methods. The wire envelope is unchanged. Without the option nothing changes. See `docs/2026-12-15-secret-commands-design.md`.
+`register_service(contract, instance, secret_methods=[...])` (server) names methods whose params carry secrets. The server transport then `XACK`s **and `XDEL`s** each such entry (one `MULTI`), before it sends the reply; this holds for success, handler errors and validation errors, for notifications, and for the reclaim path. A command for a method that is not in the contract is deleted too on such a service (the core passes the contract's method list along). Entries that cannot be classified (no `envelope` field, not JSON, not an envelope) are deleted too on a service that has secret methods. The wire envelope is unchanged. Without the option nothing changes. See `docs/2026-12-15-secret-commands-design.md`.
 
 ## Stream / key naming (must not change without bumping version)
 

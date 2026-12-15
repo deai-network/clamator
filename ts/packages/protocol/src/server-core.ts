@@ -148,7 +148,10 @@ export class RpcServerCore {
       // Only pass the option when used, so transports that predate it keep working;
       // one that ignores it would keep secrets, so it must fail loudly instead.
       if (entry.secretMethods.size > 0)
-        await this.transport.registerService(name, this.dispatcher(name), { secretMethods: entry.secretMethods });
+        await this.transport.registerService(name, this.dispatcher(name), {
+          secretMethods: entry.secretMethods,
+          knownMethods: new Set(Object.keys(entry.contract.methods)),
+        });
       else
         await this.transport.registerService(name, this.dispatcher(name));
     }
