@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import IORedis, { type Redis } from 'ioredis';
 import {
   parseEnvelope, EnvelopeKind, ClamatorTransportError, consoleLogger,
-  type Transport, type Dispatcher, type SendOptions, type Logger,
+  type Transport, type Dispatcher, type SendOptions, type Logger, type RegisterServiceOptions,
 } from '@clamator/protocol';
 import { commandStream, consumerGroupName, consumerName } from './keys.js';
 
@@ -22,6 +22,7 @@ export interface ServerTransportOptions {
 export class ServerRedisTransport implements Transport {
   readonly instanceId: string;
   private dispatchers = new Map<string, Dispatcher>();
+  private secretMethods = new Map<string, ReadonlySet<string>>();
   private state: 'idle' | 'started' | 'stopped' = 'idle';
   private loops: Promise<void>[] = [];
   private abort = false;
@@ -58,8 +59,10 @@ export class ServerRedisTransport implements Transport {
     this.logger = opts.logger ?? consoleLogger;
   }
 
-  async registerService(name: string, dispatch: Dispatcher): Promise<void> {
+  async registerService(name: string, dispatch: Dispatcher, opts: RegisterServiceOptions = {}): Promise<void> {
     this.dispatchers.set(name, dispatch);
+    if (opts.secretMethods && opts.secretMethods.size > 0) this.secretMethods.set(name, opts.secretMethods);
+    else this.secretMethods.delete(name);
   }
 
   async send(): Promise<Record<string, unknown>> {
@@ -183,13 +186,23 @@ export class ServerRedisTransport implements Transport {
     }
   }
 
+  /** XACK the entry; for secret entries also XDEL it, atomically, so the params do not stay in the stream. */
+  private async finishEntry(stream: string, group: string, entryId: string, secret: boolean): Promise<void> {
+    if (secret) await this.redis.multi().xack(stream, group, entryId).xdel(stream, entryId).exec();
+    else await this.redis.xack(stream, group, entryId);
+  }
+
   private async handleEntry(
     service: string, stream: string, group: string,
     entryId: string, fields: string[],
   ): Promise<void> {
+    const secrets = this.secretMethods.get(service);
+    // An entry that cannot be classified (no envelope, not JSON, not an envelope) is dropped;
+    // on a service with secret methods it is deleted too, since it may hold one.
+    const unclassified = secrets !== undefined;
     const envIdx = fields.indexOf('envelope');
     if (envIdx < 0) {
-      await this.redis.xack(stream, group, entryId);
+      await this.finishEntry(stream, group, entryId, unclassified);
       return;
     }
     const replyToIdx = fields.indexOf('reply-to');
@@ -197,12 +210,13 @@ export class ServerRedisTransport implements Transport {
     let envObj: Record<string, unknown>;
     try { envObj = JSON.parse(fields[envIdx + 1] ?? '') as Record<string, unknown>; }
     catch (err) {
+      // Log without the error: a JSON syntax error message can quote the payload.
       this.logger.warn(
         `redis poison envelope: service=${service} entry=${entryId}`,
-        err,
+        unclassified ? undefined : err,
         { service, entryId },
       );
-      await this.redis.xack(stream, group, entryId);
+      await this.finishEntry(stream, group, entryId, unclassified);
       return;
     }
     let parsed;
@@ -210,23 +224,27 @@ export class ServerRedisTransport implements Transport {
     catch (err) {
       this.logger.warn(
         `redis poison envelope: service=${service} entry=${entryId}`,
-        err,
+        unclassified ? undefined : err,
         { service, entryId },
       );
-      await this.redis.xack(stream, group, entryId);
+      await this.finishEntry(stream, group, entryId, unclassified);
       return;
     }
 
     const dispatcher = this.dispatchers.get(service);
-    if (!dispatcher) { await this.redis.xack(stream, group, entryId); return; }
+    const secret = secrets !== undefined && 'method' in parsed && secrets.has(parsed.method);
+    if (!dispatcher) { await this.finishEntry(stream, group, entryId, secret); return; }
 
     const reply = await dispatcher(parsed);
+    // A secret entry is deleted before the reply goes out: the value leaves Redis as soon
+    // as it is handled. (If the reply XADD then fails, the call is not redelivered.)
+    if (secret) await this.finishEntry(stream, group, entryId, true);
     if (replyTo && reply) {
       await this.redis.xadd(
         replyTo, 'MAXLEN', '~', String(this.replyStreamMaxLen), '*',
         'type', 'rpc', 'envelope', JSON.stringify(reply),
       );
     }
-    await this.redis.xack(stream, group, entryId);
+    if (!secret) await this.finishEntry(stream, group, entryId, false);
   }
 }

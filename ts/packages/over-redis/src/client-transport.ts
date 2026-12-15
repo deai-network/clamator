@@ -14,6 +14,12 @@ export interface ClientTransportOptions {
   keyPrefix: string;
   instanceId?: string;
   defaultTimeoutMs?: number;
+  /**
+   * Approximate cap (`XADD ... MAXLEN ~ N`) on the command stream length. Off by default.
+   * A backstop for stale entries; it trims regardless of whether they were handled, so
+   * set it well above the number of commands that can be in flight.
+   */
+  commandStreamMaxLen?: number;
   logger?: Logger;
 }
 
@@ -29,6 +35,7 @@ export class ClientRedisTransport implements Transport {
   private readonly ownsRedis: boolean;
   private readonly keyPrefix: string;
   private readonly replyStream: string;
+  private readonly commandStreamMaxLen: number | undefined;
   private state: 'idle' | 'started' | 'stopped' = 'idle';
   private pending = new Map<string, Pending>();
   private replyLoop: Promise<void> | null = null;
@@ -52,7 +59,14 @@ export class ClientRedisTransport implements Transport {
     this.keyPrefix = opts.keyPrefix;
     this.instanceId = opts.instanceId ?? randomUUID();
     this.replyStream = replyStream(opts.keyPrefix, this.instanceId);
+    if (opts.commandStreamMaxLen !== undefined && !(Number.isInteger(opts.commandStreamMaxLen) && opts.commandStreamMaxLen > 0))
+      throw new ClamatorTransportError('commandStreamMaxLen must be a positive integer');
+    this.commandStreamMaxLen = opts.commandStreamMaxLen;
     this.logger = opts.logger ?? consoleLogger;
+  }
+
+  private maxLenArgs(): ['MAXLEN', '~', string] | [] {
+    return this.commandStreamMaxLen === undefined ? [] : ['MAXLEN', '~', String(this.commandStreamMaxLen)];
   }
 
   async registerService(_name: string, _dispatch: Dispatcher): Promise<void> {
@@ -74,6 +88,7 @@ export class ClientRedisTransport implements Transport {
       this.pending.set(idStr, { resolve, reject, timer });
       void this.redis.xadd(
         commandStream(this.keyPrefix, parsed.service),
+        ...this.maxLenArgs(),
         '*',
         'type', 'rpc',
         'envelope', JSON.stringify(env),
@@ -96,6 +111,7 @@ export class ClientRedisTransport implements Transport {
       throw new ClamatorTransportError('notify requires a notification envelope');
     await this.redis.xadd(
       commandStream(this.keyPrefix, parsed.service),
+      ...this.maxLenArgs(),
       '*',
       'type', 'rpc',
       'envelope', JSON.stringify(env),
