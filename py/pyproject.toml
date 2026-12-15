@@ -1,5 +1,5 @@
 [tool.uv.workspace]
-members = ["packages/*", "../tests/interop/drivers/py"]
+members = ["packages/*"]
 
 [tool.uv]
 dev-dependencies = [
