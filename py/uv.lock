@@ -79,7 +79,7 @@ wheels = [
 
 [[package]]
 name = "clamator-over-memory"
-version = "0.2.0"
+version = "0.2.1"
 source = { editable = "packages/over-memory" }
 dependencies = [
     { name = "clamator-protocol" },
@@ -94,7 +94,7 @@ requires-dist = [
 
 [[package]]
 name = "clamator-over-redis"
-version = "0.2.0"
+version = "0.2.1"
 source = { editable = "packages/over-redis" }
 dependencies = [
     { name = "clamator-protocol" },
@@ -109,7 +109,7 @@ requires-dist = [
 
 [[package]]
 name = "clamator-protocol"
-version = "0.2.0"
+version = "0.2.1"
 source = { editable = "packages/protocol" }
 dependencies = [
     { name = "pydantic" },

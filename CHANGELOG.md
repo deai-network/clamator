@@ -4,7 +4,9 @@ All notable changes to this project will be documented in this file. Format foll
 
 ## [Unreleased]
 
-## [0.2.0] - 2026-12-15
+## [0.2.1] - 2026-12-15
+
+0.2.0 was tagged but never published (its CI was red from uv drift).
 
 ### Added
 
