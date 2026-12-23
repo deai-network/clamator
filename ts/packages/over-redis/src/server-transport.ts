@@ -4,6 +4,7 @@ import {
   parseEnvelope, EnvelopeKind, ClamatorTransportError, consoleLogger,
   type Transport, type Dispatcher, type SendOptions, type Logger, type RegisterServiceOptions,
 } from '@clamator/protocol';
+import { ErrorRun } from './error-run.js';
 import { commandStream, consumerGroupName, consumerName } from './keys.js';
 
 export interface ServerTransportOptions {
@@ -87,19 +88,36 @@ export class ServerRedisTransport implements Transport {
     for (const service of this.dispatchers.keys()) {
       const stream = commandStream(this.keyPrefix, service);
       const group = consumerGroupName(service);
-      try {
-        await this.redis.xgroup('CREATE', stream, group, '$', 'MKSTREAM');
-      } catch (e) {
-        const msg = (e as Error).message;
-        if (!msg.includes('BUSYGROUP')) throw e;
-      }
+      await this.makeGroup(stream, group);
       // Dedicated connection for blocking XREADGROUP so the main connection
       // stays free for non-blocking operations (xadd, xack, xautoclaim).
       const blockingRedis = this.redis.duplicate();
+      // Connection errors reach the loop through the rejected commands; without a listener
+      // ioredis would also print each one itself.
+      blockingRedis.on('error', () => {});
       this.blockingConns.push(blockingRedis);
       this.loops.push(this.runConsumerLoop(service, blockingRedis));
       this.loops.push(this.runReclaimLoop(service));
     }
+  }
+
+  private async makeGroup(stream: string, group: string): Promise<void> {
+    try {
+      await this.redis.xgroup('CREATE', stream, group, '$', 'MKSTREAM');
+    } catch (e) {
+      const msg = (e as Error).message;
+      if (!msg.includes('BUSYGROUP')) throw e;
+    }
+  }
+
+  /** The stream or group is gone (Redis lost its data): make them again. */
+  private async remakeGroup(service: string, stream: string, group: string): Promise<void> {
+    await this.makeGroup(stream, group);
+    this.logger.warn(
+      `redis consumer group was missing and was made again: service=${service} stream=${stream} group=${group}`,
+      undefined,
+      { service },
+    );
   }
 
   async stop(): Promise<void> {
@@ -132,12 +150,14 @@ export class ServerRedisTransport implements Transport {
     const stream = commandStream(this.keyPrefix, service);
     const group = consumerGroupName(service);
     const consumer = consumerName(service, this.instanceId);
+    const run = new ErrorRun(this.logger, 'consumer', service);
     while (!this.abort) {
       try {
         const result = await blockingRedis.xreadgroup(
           'GROUP', group, consumer, 'COUNT', 16, 'BLOCK', 1000,
           'STREAMS', stream, '>',
         );
+        run.ok();
         if (!result) continue;
         for (const [, entries] of result as [string, [string, string[]][]][]) {
           for (const [entryId, fields] of entries) {
@@ -146,12 +166,16 @@ export class ServerRedisTransport implements Transport {
         }
       } catch (err) {
         if (this.abort) return;
-        this.logger.error(
-          `redis consumer loop error: service=${service}`,
-          err,
-          { service },
-        );
-        await new Promise(r => setTimeout(r, 100));
+        try {
+          if (String((err as Error)?.message).includes('NOGROUP')) {
+            await this.remakeGroup(service, stream, group);
+            continue;
+          }
+        } catch (e2) {
+          if (this.abort) return;
+          err = e2;
+        }
+        await this.interruptibleSleep(run.failed(err));
       }
     }
   }
@@ -169,6 +193,7 @@ export class ServerRedisTransport implements Transport {
     const group = consumerGroupName(service);
     const consumer = consumerName(service, this.instanceId);
     const idleThreshold = this.consumerClaimIdleMs;
+    const run = new ErrorRun(this.logger, 'reclaim', service);
     while (!this.abort) {
       try {
         await this.interruptibleSleep(Math.max(1000, idleThreshold / 4));
@@ -176,6 +201,7 @@ export class ServerRedisTransport implements Transport {
         const claimed = await this.redis.xautoclaim(
           stream, group, consumer, idleThreshold, '0', 'COUNT', 32,
         ) as [string, [string, string[]][], string[]];
+        run.ok();
         const entries = claimed[1];
         if (!entries || entries.length === 0) continue;
         for (const [entryId, fields] of entries) {
@@ -183,11 +209,16 @@ export class ServerRedisTransport implements Transport {
         }
       } catch (err) {
         if (this.abort) return;
-        this.logger.error(
-          `redis reclaim loop error: service=${service}`,
-          err,
-          { service },
-        );
+        try {
+          if (String((err as Error)?.message).includes('NOGROUP')) {
+            await this.remakeGroup(service, stream, group);
+            continue;
+          }
+        } catch (e2) {
+          if (this.abort) return;
+          err = e2;
+        }
+        await this.interruptibleSleep(run.failed(err));
       }
     }
   }
