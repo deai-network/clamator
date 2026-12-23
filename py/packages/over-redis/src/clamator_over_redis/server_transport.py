@@ -14,6 +14,7 @@ from clamator_protocol import (
 )
 from redis.asyncio import Redis
 
+from ._error_run import ErrorRun
 from .keys import command_stream, consumer_group_name, consumer_name
 
 logger = logging.getLogger(__name__)
@@ -75,13 +76,25 @@ class ServerRedisTransport:
         for service in self._dispatchers:
             stream = command_stream(self._key_prefix, service)
             group = consumer_group_name(service)
-            try:
-                await self._redis.xgroup_create(stream, group, id="$", mkstream=True)
-            except Exception as e:
-                if "BUSYGROUP" not in str(e):
-                    raise
+            await self._make_group(stream, group)
             self._tasks.append(asyncio.create_task(self._consumer_loop(service)))
             self._tasks.append(asyncio.create_task(self._reclaim_loop(service)))
+
+    async def _make_group(self, stream: str, group: str) -> None:
+        try:
+            await self._redis.xgroup_create(stream, group, id="$", mkstream=True)
+        except Exception as e:
+            if "BUSYGROUP" not in str(e):
+                raise
+
+    async def _remake_group(self, service: str, stream: str, group: str) -> None:
+        """The stream or group is gone (Redis lost its data): make them again."""
+        await self._make_group(stream, group)
+        logger.warning(
+            "redis consumer group was missing and was made again: service=%s stream=%s group=%s",
+            service, stream, group,
+            extra={"clamator": {"service": service}},
+        )
 
     async def stop(self) -> None:
         if self._state != "started":
@@ -108,11 +121,13 @@ class ServerRedisTransport:
         stream = command_stream(self._key_prefix, service)
         group = consumer_group_name(service)
         consumer = consumer_name(service, self.instance_id)
+        run = ErrorRun(logger, "consumer", service)
         while self._state == "started":
             try:
                 results = await self._redis.xreadgroup(
                     group, consumer, {stream: ">"}, block=1000, count=16,
                 )
+                run.ok()
                 if not results:
                     continue
                 for _, entries in results:
@@ -120,36 +135,45 @@ class ServerRedisTransport:
                         await self._handle_entry(service, stream, group, entry_id, fields)
             except asyncio.CancelledError:
                 return
-            except Exception:
-                logger.exception(
-                    "redis consumer loop error: service=%s",
-                    service,
-                    extra={"clamator": {"service": service}},
-                )
-                await asyncio.sleep(0.1)
+            except Exception as e:
+                try:
+                    if "NOGROUP" in str(e):
+                        await self._remake_group(service, stream, group)
+                        continue
+                except asyncio.CancelledError:
+                    return
+                except Exception as e2:
+                    e = e2
+                await asyncio.sleep(run.failed(e))
 
     async def _reclaim_loop(self, service: str) -> None:
         stream = command_stream(self._key_prefix, service)
         group = consumer_group_name(service)
         consumer = consumer_name(service, self.instance_id)
+        run = ErrorRun(logger, "reclaim", service)
         while self._state == "started":
             try:
                 await asyncio.sleep(max(1.0, self._claim_idle_ms / 4000))
                 claimed = await self._redis.xautoclaim(
                     stream, group, consumer, min_idle_time=self._claim_idle_ms, count=32,
                 )
+                run.ok()
                 # claimed: (next_cursor, [(id, fields), ...], deleted_ids)
                 _, entries, _ = claimed if len(claimed) == 3 else (claimed[0], claimed[1], [])  # noqa: PLR2004  # xautoclaim returns a 3-tuple in newer Redis; arity check
                 for entry_id, fields in entries or []:
                     await self._handle_entry(service, stream, group, entry_id, fields)
             except asyncio.CancelledError:
                 return
-            except Exception:
-                logger.exception(
-                    "redis reclaim loop error: service=%s",
-                    service,
-                    extra={"clamator": {"service": service}},
-                )
+            except Exception as e:
+                try:
+                    if "NOGROUP" in str(e):
+                        await self._remake_group(service, stream, group)
+                        continue
+                except asyncio.CancelledError:
+                    return
+                except Exception as e2:
+                    e = e2
+                await asyncio.sleep(run.failed(e))
 
     async def _finish_entry(self, stream: str, group: str, entry_id: Any, secret: bool) -> None:
         """XACK the entry; for a secret one also XDEL it (atomically) so the params do not stay."""
