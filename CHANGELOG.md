@@ -4,6 +4,17 @@ All notable changes to this project will be documented in this file. Format foll
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-23
+
+### Fixed
+
+- Server transports (Py and TS): when the command stream or its consumer group is lost (Redis restarted without its data), the consumer and reclaim loops now make the stream and group again (`XGROUP CREATE ... $ MKSTREAM`), log one WARNING naming the service, and go on. Before, they logged the NOGROUP error ten times a second for ever and took no more commands. A group that is lost again on every read backs off like any other error.
+- Server transports (Py and TS): repeated loop errors back off (0.1 s doubling to 30 s, reset after a good read). The first error of a run is logged with its traceback, then at most one short line a minute, then one INFO line when reads work again.
+
+### Added
+
+- TS: optional `info()` on `Logger` (a logger without it gets that line at warn level).
+
 ## [0.2.1] - 2026-12-15
 
 0.2.0 was tagged but never published (its CI was red from uv drift).
