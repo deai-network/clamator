@@ -40,6 +40,14 @@ export class ErrorRun {
     return d;
   }
 
+  /** Count an error that is already logged by its own line (a lost group): back off, no log. */
+  counted(): number {
+    this.errors += 1;
+    const d = this.delay;
+    this.delay = Math.min(BACKOFF_MAX_MS, this.delay * 2);
+    return d;
+  }
+
   /** A read worked: end the run, if there is one. */
   ok(): void {
     if (this.errors > 0) {

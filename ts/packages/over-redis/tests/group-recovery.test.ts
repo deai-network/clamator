@@ -138,3 +138,24 @@ describe.skipIf(!REDIS_URL)('consumer group recovery', () => {
     }
   }, 30_000);
 });
+
+describe('NOGROUP on every read', () => {
+  it('backs off instead of spinning', async () => {
+    let creates = 0;
+    const gone = async () => { await new Promise(r => setImmediate(r)); throw new Error('NOGROUP No such key or consumer group'); };
+    const redis: any = {
+      async xgroup() { creates += 1; return 'OK'; },
+      xautoclaim: gone,
+      async quit() {},
+      duplicate() { return { on() {}, xreadgroup: gone, disconnect() {}, async quit() {} }; },
+    };
+    const { logger } = recorder();
+    const server = new RedisRpcServer({ redis, keyPrefix: 'kp', logger });
+    server.registerService(c, handlers);
+    await server.start();
+    const atStart = creates;
+    await sleep(1500);
+    await server.stop();
+    expect(creates - atStart).toBeLessThanOrEqual(8);
+  }, 10_000);
+});

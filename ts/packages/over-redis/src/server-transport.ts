@@ -169,6 +169,8 @@ export class ServerRedisTransport implements Transport {
         try {
           if (String((err as Error)?.message).includes('NOGROUP')) {
             await this.remakeGroup(service, stream, group);
+            // A group lost on every read must not spin: it counts as an error.
+            await this.interruptibleSleep(run.counted());
             continue;
           }
         } catch (e2) {
@@ -212,6 +214,8 @@ export class ServerRedisTransport implements Transport {
         try {
           if (String((err as Error)?.message).includes('NOGROUP')) {
             await this.remakeGroup(service, stream, group);
+            // A group lost on every read must not spin: it counts as an error.
+            await this.interruptibleSleep(run.counted());
             continue;
           }
         } catch (e2) {

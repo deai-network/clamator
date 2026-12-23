@@ -139,6 +139,8 @@ class ServerRedisTransport:
                 try:
                     if "NOGROUP" in str(e):
                         await self._remake_group(service, stream, group)
+                        # A group lost on every read must not spin: it counts as an error.
+                        await asyncio.sleep(run.counted())
                         continue
                 except asyncio.CancelledError:
                     return
@@ -168,6 +170,8 @@ class ServerRedisTransport:
                 try:
                     if "NOGROUP" in str(e):
                         await self._remake_group(service, stream, group)
+                        # A group lost on every read must not spin: it counts as an error.
+                        await asyncio.sleep(run.counted())
                         continue
                 except asyncio.CancelledError:
                     return

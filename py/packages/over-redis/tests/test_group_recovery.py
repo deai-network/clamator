@@ -162,3 +162,36 @@ async def test_cancel_during_backoff_ends_promptly(redis_url, key_prefix, cleanu
     finally:
         with contextlib.suppress(Exception):
             await rs.aclose()
+
+
+class AlwaysNoGroupRedis:
+    """Redis stub whose group is gone again on every read."""
+
+    def __init__(self) -> None:
+        self.creates = 0
+
+    async def xgroup_create(self, *args, **kwargs):
+        self.creates += 1
+
+    async def xreadgroup(self, *args, **kwargs):
+        await asyncio.sleep(0)  # let timers run, as a real read would
+        raise RuntimeError("NOGROUP No such key or consumer group")
+
+    async def xautoclaim(self, *args, **kwargs):
+        await asyncio.sleep(0)
+        raise RuntimeError("NOGROUP No such key or consumer group")
+
+    async def aclose(self):
+        pass
+
+
+async def test_nogroup_on_every_read_backs_off():
+    stub = AlwaysNoGroupRedis()
+    server = RedisRpcServer(redis=stub, key_prefix="kp")
+    server.register_service(arith, Svc())
+    await server.start()
+    creates_at_start = stub.creates
+    await asyncio.sleep(1.5)
+    await server.stop()
+    # 0.1 + 0.2 + 0.4 + 0.8 s of backoff: at most about 5 remakes for the consumer loop
+    assert stub.creates - creates_at_start <= 8

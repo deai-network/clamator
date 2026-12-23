@@ -44,6 +44,13 @@ class ErrorRun:
         self._delay = min(BACKOFF_MAX_S, self._delay * 2)
         return delay
 
+    def counted(self) -> float:
+        """Count an error that is already logged by its own line (lost group): back off, no log."""
+        self.errors += 1
+        delay = self._delay
+        self._delay = min(BACKOFF_MAX_S, self._delay * 2)
+        return delay
+
     def ok(self) -> None:
         """A read worked: end the run, if there is one."""
         if self.errors:
